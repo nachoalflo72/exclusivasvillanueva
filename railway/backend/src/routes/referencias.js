@@ -74,6 +74,14 @@ router.put('/:id', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+router.delete('/:id/eliminar', async (req, res) => {
+  try {
+    await db.query('DELETE FROM referencia_tarifas WHERE referencia_id=$1', [req.params.id]);
+    await db.query('DELETE FROM referencias WHERE id=$1', [req.params.id]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 router.delete('/:id', async (req, res) => {
   try {
     await db.query(`UPDATE referencias SET activa=false WHERE id=$1`, [req.params.id]);

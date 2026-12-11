@@ -77,6 +77,7 @@ export default function Referencias() {
     finally     { setSaving(false); }
   };
 
+const eliminar = async (r) => { if (confirm('¿Eliminar esta referencia y todas sus tarifas? No se puede deshacer.') === false) return; try { await api.delete('/referencias/' + r.id + '/eliminar'); toast('Eliminada', 'success'); cargar(); } catch (e) { toast(e.message, 'error'); } };
   const desactivar = async (id) => {
     if (!confirm('¿Desactivar?')) return;
     try { await api.delete(`/referencias/${id}`); toast('Desactivada', 'success'); cargar(); }
@@ -162,6 +163,7 @@ export default function Referencias() {
                       💰 Tarifas
                     </button>
                     <button className="btn btn-danger btn-sm" onClick={() => desactivar(r.id)}>Desactivar</button>
+                    <button className="btn btn-sm" style={{ background: '#7f1d1d', color: '#fff', border: 'none', marginLeft: 6 }} onClick={() => eliminar(r)}>Eliminar</button>
                   </td>
                 </tr>
               ))}
