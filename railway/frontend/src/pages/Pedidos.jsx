@@ -31,11 +31,34 @@ const comisionLinea = (l, descuentoPct) => {
   return baseDesc * pct / 100;
 };
 
+// ── Líneas: siempre hay una fila vacía al final para ir introduciendo líneas ──
+const blankLinea = () => ({
+  referencia_id: '', cantidad_cajas: 1, cajas_promo: 0,
+  botellas_por_caja: 6, precio_botella: 0, comision_pct: 0
+});
+
+// Datos de una línea al elegir referencia:
+//   €/botella  = precio de COMPRA de la referencia
+//   % comisión = % comisión de la referencia
+const refToLinea = (ref) => ({
+  referencia_id:     ref.id,
+  ref_codigo:        ref.codigo,
+  ref_nombre:        ref.nombre,
+  botellas_por_caja: ref.botellas_por_caja,
+  precio_botella:    ref.precio_compra,
+  comision_pct:      ref.comision,
+  codigo_txt:        undefined,
+});
+
+// Garantiza que la última fila esté vacía (lista para la siguiente línea)
+const asegurarBlanco = (arr) =>
+  (arr.length === 0 || arr[arr.length - 1].referencia_id) ? [...arr, blankLinea()] : arr;
+
 export default function Pedidos() {
   const toast = useToast();
   const [lista,      setLista]      = useState([]);
   const [series,     setSeries]     = useState([]);
-  const [entidades,  setEntidades]  = useState([]);
+  const [entidades,  setEntidades]  = useState([]); // distribuidores
   const [bodegas,    setBodegas]    = useState([]);
   const [referencias,setReferencias]= useState([]);
   const [loading,    setLoading]    = useState(true);
@@ -58,7 +81,7 @@ export default function Pedidos() {
 
   const FORM_EMPTY = { fecha: new Date().toISOString().split('T')[0], serie_id: '', entidad_id: '', bodega_entidad_id: '', porcentaje_iva: 21, descuento_pct: 0, observaciones: '' };
   const [form,   setForm]   = useState(FORM_EMPTY);
-  const [lineas, setLineas] = useState([]);
+  const [lineas, setLineas] = useState([blankLinea()]);
 
   // ── Totales calculados en tiempo real ──────────────────────
   const totales = useMemo(() => {
@@ -88,7 +111,7 @@ export default function Pedidos() {
   useEffect(() => {
     Promise.all([
       api.get('/series'),
-      api.get('/entidades?tipo=cliente&activa=true'),
+      api.get('/entidades?tipo=distribuidor&activa=true'),
       api.get('/entidades?tipo=bodega&activa=true'),
       api.get('/referencias?activa=true'),
     ]).then(([s, e, b, r]) => {
@@ -97,57 +120,58 @@ export default function Pedidos() {
     cargar();
   }, []);
 
+  const abrirNuevo = () => {
+    setForm(FORM_EMPTY);
+    setLineas([blankLinea()]);
+    setModal('nuevo');
+  };
+
   const abrirDetalle = async (id) => {
     try {
       const { data } = await api.get(`/pedidos/${id}`);
       setPedidoSel(data);
       setDetForm({ descuento_pct: data.descuento_pct || 0, porcentaje_iva: data.porcentaje_iva || 21 });
-      setDetLineas(data.lineas || []);
+      setDetLineas(asegurarBlanco(data.lineas || []));
       setModal('detalle');
     } catch (e) { toast(e.message, 'error'); }
   };
 
-  const agregarLinea = () => setLineas(l => [...l, {
-    referencia_id: '', cantidad_cajas: 1, cajas_promo: 0,
-    botellas_por_caja: 6, precio_botella: 0, comision_pct: 0
-  }]);
-
+  // ── Líneas del pedido nuevo ────────────────────────────────
   const setLinea = (i, k, v) => setLineas(l => l.map((x, idx) => idx === i ? { ...x, [k]: v } : x));
-  const quitarLinea = (i) => setLineas(l => l.filter((_, idx) => idx !== i));
+  const quitarLinea = (i) => setLineas(l => asegurarBlanco(l.filter((_, idx) => idx !== i)));
 
-  // ── Busca tarifa específica por entidad; si no existe usa precio_venta por defecto ──
-  const getPrecioVenta = async (ref, entidad_id) => {
-    if (!entidad_id) return ref.precio_venta;
-    try {
-      const { data } = await api.get(`/referencias/tarifa/precio?referencia_id=${ref.id}&entidad_id=${entidad_id}`);
-      return data.precio_venta;
-    } catch {
-      return ref.precio_venta;
-    }
+  const onRefChange = (i, ref_id) => {
+    const ref = referencias.find(r => String(r.id) === String(ref_id));
+    if (!ref) return;
+    setLineas(l => asegurarBlanco(l.map((x, idx) => idx === i ? { ...x, ...refToLinea(ref) } : x)));
   };
 
-  const onRefChange = async (i, ref_id) => {
-    const ref = referencias.find(r => r.id == ref_id);
-    if (!ref) return;
-    const precio = await getPrecioVenta(ref, form.entidad_id);
-    setLineas(l => l.map((x, idx) => idx === i ? {
-      ...x, referencia_id: ref_id,
-      botellas_por_caja: ref.botellas_por_caja,
-      precio_botella: precio,
-      comision_pct: ref.comision
-    } : x));
+  // Elegir la referencia escribiendo directamente su código
+  const onCodigoLinea = (i, txt) => {
+    const t = (txt || '').trim();
+    if (!t) { setLinea(i, 'codigo_txt', undefined); return; }
+    const ref = referencias.find(r => String(r.codigo).trim().toLowerCase() === t.toLowerCase());
+    if (!ref) { toast('No existe ninguna referencia con el código ' + t, 'error'); return; }
+    onRefChange(i, ref.id);
   };
 
   const guardar = async () => {
-    if (!form.serie_id || !form.entidad_id || !form.bodega_entidad_id)
-      return toast('Serie, cliente y bodega son obligatorios', 'error');
-    if (lineas.length === 0) return toast('Añade al menos una línea', 'error');
+    const lineasValidas = lineas
+      .filter(l => l.referencia_id)
+      .map(({ ref_codigo, ref_nombre, codigo_txt, ...resto }) => resto);
+    if (lineasValidas.length === 0) return toast('Añade al menos una línea', 'error');
     setSaving(true);
     try {
-      await api.post('/pedidos', { ...form, lineas });
+      await api.post('/pedidos', {
+        ...form,
+        serie_id:          form.serie_id          || null,
+        entidad_id:        form.entidad_id        || null,
+        bodega_entidad_id: form.bodega_entidad_id || null,
+        lineas: lineasValidas,
+      });
       toast('Pedido creado', 'success');
       setModal(false);
-      setLineas([]);
+      setLineas([blankLinea()]);
       setForm(FORM_EMPTY);
       cargar();
     } catch (e) { toast(e.message, 'error'); }
@@ -293,7 +317,7 @@ export default function Pedidos() {
     ${pedido.bodega_provincia ? `<p>${pedido.bodega_provincia}</p>` : ''}
   </div>
   <div class="bloque">
-    <h3>Cliente</h3>
+    <h3>Distribuidor</h3>
     <p class="nombre-principal">${pedido.entidad_nombre || ''}</p>
     ${pedido.direccion_fiscal ? `<p>${pedido.direccion_fiscal}</p>` : ''}
     ${pedido.cp_fiscal || pedido.poblacion_fiscal ? `<p>${[pedido.cp_fiscal, pedido.poblacion_fiscal].filter(Boolean).join(' ')}</p>` : ''}
@@ -387,7 +411,7 @@ ${pedido.observaciones ? `
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
         <SectionTitle>Pedidos</SectionTitle>
-        <button className="btn btn-primary" onClick={() => setModal('nuevo')}>+ Nuevo pedido</button>
+        <button className="btn btn-primary" onClick={abrirNuevo}>+ Nuevo pedido</button>
       </div>
 
       <div style={{ display: 'flex', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
@@ -405,7 +429,7 @@ ${pedido.observaciones ? `
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
               <tr style={{ background: 'var(--surface-raised)', borderBottom: '1px solid var(--border)' }}>
-                {['Fecha', 'Número', 'Cliente', 'Bodega', 'Importe sin IVA', 'Total', 'Comisiones', 'Estado', ''].map(h => (
+                {['Fecha', 'Número', 'Distribuidor', 'Bodega', 'Importe sin IVA', 'Total', 'Comisiones', 'Estado', ''].map(h => (
                   <th key={h} style={{ padding: '10px 14px', textAlign: ['Importe sin IVA','Total','Comisiones'].includes(h) ? 'right' : 'left', fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>{h}</th>
                 ))}
               </tr>
@@ -443,21 +467,21 @@ ${pedido.observaciones ? `
               <input type="date" className="input" value={form.fecha} onChange={e => setForm(f => ({ ...f, fecha: e.target.value }))} />
             </div>
             <div className="form-group">
-              <label>Serie *</label>
+              <label>Serie</label>
               <select className="input" value={form.serie_id} onChange={e => setForm(f => ({ ...f, serie_id: e.target.value }))}>
                 <option value="">— Selecciona —</option>
                 {series.map(s => <option key={s.id} value={s.id}>{s.nombre} ({s.prefijo})</option>)}
               </select>
             </div>
             <div className="form-group" style={{ gridColumn: 'span 2' }}>
-              <label>Cliente *</label>
+              <label>Distribuidor</label>
               <select className="input" value={form.entidad_id} onChange={e => setForm(f => ({ ...f, entidad_id: e.target.value }))}>
                 <option value="">— Selecciona —</option>
                 {entidades.map(e => <option key={e.id} value={e.id}>{e.nombre_comercial}</option>)}
               </select>
             </div>
             <div className="form-group" style={{ gridColumn: 'span 2' }}>
-              <label>Bodega *</label>
+              <label>Bodega</label>
               <select className="input" value={form.bodega_entidad_id} onChange={e => setForm(f => ({ ...f, bodega_entidad_id: e.target.value }))}>
                 <option value="">— Selecciona —</option>
                 {bodegas.map(b => <option key={b.id} value={b.id}>{b.nombre_comercial}</option>)}
@@ -465,20 +489,22 @@ ${pedido.observaciones ? `
             </div>
           </div>
 
-          {/* Líneas */}
+          {/* Líneas: se van introduciendo una a una; siempre queda una fila vacía al final */}
           <div style={{ marginBottom: 16 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 10 }}>
               <b style={{ fontSize: 14 }}>Líneas de pedido</b>
-              <button className="btn btn-secondary btn-sm" onClick={agregarLinea}>+ Añadir línea</button>
+              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                Escribe el código o elige la referencia en la última fila para añadir la línea.
+              </span>
             </div>
 
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, tableLayout: 'fixed' }}>
                 <colgroup>
                   <col style={{ width: 'auto' }} />
+                  <col style={{ width: 100 }} />
                   <col style={{ width: 80 }} />
-                  <col style={{ width: 80 }} />
-                  <col style={{ width: 90 }} />
+                  <col style={{ width: 110 }} />
                   <col style={{ width: 90 }} />
                   <col style={{ width: 80 }} />
                   <col style={{ width: 90 }} />
@@ -504,13 +530,21 @@ ${pedido.observaciones ? `
                   {lineas.map((l, i) => {
                     const base = baseLinea(l);
                     const com  = comisionLinea(l, form.descuento_pct);
+                    const vacia = !l.referencia_id;
                     return (
-                      <tr key={i} style={{ borderBottom: '1px solid var(--border)' }}>
+                      <tr key={i} style={{ borderBottom: '1px solid var(--border)', background: vacia ? 'var(--surface-raised)' : 'transparent' }}>
                         <td style={td()}>
-                          <select className="input" style={{ minWidth: 200 }} value={l.referencia_id} onChange={e => onRefChange(i, e.target.value)}>
-                            <option value="">— Selecciona —</option>
-                            {referencias.map(r => <option key={r.id} value={r.id}>{r.codigo} — {r.nombre}</option>)}
-                          </select>
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <input className="input" style={{ width: 90, flexShrink: 0 }} placeholder="Código"
+                              value={l.codigo_txt !== undefined ? l.codigo_txt : (l.ref_codigo || '')}
+                              onChange={e => setLinea(i, 'codigo_txt', e.target.value)}
+                              onBlur={() => onCodigoLinea(i, l.codigo_txt)}
+                              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }} />
+                            <select className="input" style={{ minWidth: 200, flex: 1 }} value={l.referencia_id || ''} onChange={e => onRefChange(i, e.target.value)}>
+                              <option value="">— Selecciona —</option>
+                              {referencias.map(r => <option key={r.id} value={r.id}>{r.codigo} — {r.nombre}</option>)}
+                            </select>
+                          </div>
                         </td>
                         <td style={td({ textAlign: 'right' })}>
                           <input type="number" className="input" style={{ width: '100%', textAlign: 'right' }} value={l.cantidad_cajas} onChange={e => setLinea(i,'cantidad_cajas',e.target.value)} />
@@ -531,14 +565,11 @@ ${pedido.observaciones ? `
                           {com.toFixed(2)} €
                         </td>
                         <td style={td()}>
-                          <button className="btn btn-danger btn-sm" onClick={() => quitarLinea(i)}>✕</button>
+                          {!vacia && <button className="btn btn-danger btn-sm" onClick={() => quitarLinea(i)}>✕</button>}
                         </td>
                       </tr>
                     );
                   })}
-                  {lineas.length === 0 && (
-                    <tr><td colSpan={8} style={{ padding: 16, color: 'var(--text-muted)', fontSize: 13, textAlign: 'center' }}>Sin líneas. Pulsa "+ Añadir línea".</td></tr>
-                  )}
                 </tbody>
               </table>
             </div>
@@ -603,7 +634,7 @@ ${pedido.observaciones ? `
 
             <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 20, marginBottom: 16, background: '#fff', color: '#222', fontFamily: 'Arial, sans-serif', fontSize: 13 }}>
               <p style={{ marginBottom: 12 }}>
-                Adjunto remitimos N/pedido nº <strong>{numeroPedido}</strong> de fecha <strong>{fechaStr}</strong> correspondiente al cliente <strong>{pedido.entidad_nombre}</strong>, con el siguiente detalle:
+                Adjunto remitimos N/pedido nº <strong>{numeroPedido}</strong> de fecha <strong>{fechaStr}</strong> correspondiente al distribuidor <strong>{pedido.entidad_nombre}</strong>, con el siguiente detalle:
               </p>
 
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, marginBottom: 16 }}>
@@ -682,30 +713,30 @@ ${pedido.observaciones ? `
         const total     = baseDesc + iva;
         const totalCom  = detLineas.reduce((s, l) => s + comisionLinea(l, descPct), 0);
 
-        const setDetLinea = (i, k, v) => setDetLineas(l => l.map((x, idx) => idx === i ? { ...x, [k]: v } : x));
-        const quitarDetLinea = (i) => setDetLineas(l => l.filter((_, idx) => idx !== i));
-        const agregarDetLinea = () => setDetLineas(l => [...l, {
-          referencia_id: '', cantidad_cajas: 1, cajas_promo: 0,
-          botellas_por_caja: 6, precio_botella: 0, comision_pct: 0
-        }]);
+        // Solo las líneas con referencia (se ignora la fila vacía final)
+        const lineasDet = detLineas.filter(l => l.referencia_id);
 
-        const onDetRefChange = async (i, ref_id) => {
-          const ref = referencias.find(r => r.id == ref_id);
+        const setDetLinea = (i, k, v) => setDetLineas(l => l.map((x, idx) => idx === i ? { ...x, [k]: v } : x));
+        const quitarDetLinea = (i) => setDetLineas(l => asegurarBlanco(l.filter((_, idx) => idx !== i)));
+
+        const onDetRefChange = (i, ref_id) => {
+          const ref = referencias.find(r => String(r.id) === String(ref_id));
           if (!ref) return;
-          const precio = await getPrecioVenta(ref, pedidoSel.entidad_id);
-          setDetLineas(l => l.map((x, idx) => idx === i ? {
-            ...x, referencia_id: ref_id,
-            ref_codigo: ref.codigo, ref_nombre: ref.nombre,
-            botellas_por_caja: ref.botellas_por_caja,
-            precio_botella: precio,
-            comision_pct: ref.comision
-          } : x));
+          setDetLineas(l => asegurarBlanco(l.map((x, idx) => idx === i ? { ...x, ...refToLinea(ref) } : x)));
+        };
+
+        const onDetCodigo = (i, txt) => {
+          const t = (txt || '').trim();
+          if (!t) { setDetLinea(i, 'codigo_txt', undefined); return; }
+          const ref = referencias.find(r => String(r.codigo).trim().toLowerCase() === t.toLowerCase());
+          if (!ref) { toast('No existe ninguna referencia con el código ' + t, 'error'); return; }
+          onDetRefChange(i, ref.id);
         };
 
         const guardarDetalle = async () => {
           setSaving(true);
           try {
-            const lineasSaneadas = detLineas.map(l => ({
+            const lineasSaneadas = lineasDet.map(l => ({
               referencia_id:       l.referencia_id,
               cantidad_cajas:      parseFloat(l.cantidad_cajas)       || 0,
               cajas_promo:         parseFloat(l.cajas_promo)          || 0,
@@ -731,22 +762,24 @@ ${pedido.observaciones ? `
           <Modal title={`Pedido ${pedidoSel.serie_prefijo || ''}${pedidoSel.numero}`} onClose={() => setModal(false)}
             style={{ maxWidth: 1100, width: '95vw' }}>
             <div style={{ marginBottom: 12 }}>
-              <p><b>Cliente:</b> {pedidoSel.entidad_nombre} &nbsp; <b>Bodega:</b> {pedidoSel.bodega_nombre}</p>
+              <p><b>Distribuidor:</b> {pedidoSel.entidad_nombre} &nbsp; <b>Bodega:</b> {pedidoSel.bodega_nombre}</p>
               <p><b>Fecha:</b> <FechaCorta fecha={pedidoSel.fecha} /> &nbsp; <EstadoBadge estado={pedidoSel.estado} /></p>
             </div>
 
             <div style={{ marginBottom: 8 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 8 }}>
                 <b style={{ fontSize: 14 }}>Líneas de pedido</b>
-                <button className="btn btn-secondary btn-sm" onClick={agregarDetLinea}>+ Añadir línea</button>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  Escribe el código o elige la referencia en la última fila para añadir una línea.
+                </span>
               </div>
               <div style={{ overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, tableLayout: 'fixed' }}>
                   <colgroup>
                     <col style={{ width: 'auto' }} />
+                    <col style={{ width: 95 }} />
                     <col style={{ width: 65 }} />
-                    <col style={{ width: 65 }} />
-                    <col style={{ width: 75 }} />
+                    <col style={{ width: 105 }} />
                     <col style={{ width: 80 }} />
                     <col style={{ width: 65 }} />
                     <col style={{ width: 90 }} />
@@ -778,17 +811,25 @@ ${pedido.observaciones ? `
                       const baseD   = baseDescLinea(l, descPct);
                       const com     = comisionLinea(l, descPct);
                       const dtoLinea = l.descuento_linea_pct ?? '';
+                      const vacia   = !l.referencia_id;
                       const inp = { width: '100%', textAlign: 'right', fontSize: 12, padding: '4px 2px' };
                       return (
-                        <tr key={i} style={{ borderBottom: '1px solid var(--border)' }}>
+                        <tr key={i} style={{ borderBottom: '1px solid var(--border)', background: vacia ? 'var(--surface-raised)' : 'transparent' }}>
                           <td style={{ padding: '6px 6px', fontSize: 12 }}>
                             {l.ref_nombre ? (
                               <span style={{ fontWeight: 500 }}>{l.ref_codigo} — {l.ref_nombre}</span>
                             ) : (
-                              <select className="input" style={{ minWidth: 180, fontSize: 12 }} value={l.referencia_id || ''} onChange={e => onDetRefChange(i, e.target.value)}>
-                                <option value="">— Selecciona —</option>
-                                {referencias.map(r => <option key={r.id} value={r.id}>{r.codigo} — {r.nombre}</option>)}
-                              </select>
+                              <div style={{ display: 'flex', gap: 6 }}>
+                                <input className="input" style={{ width: 90, flexShrink: 0, fontSize: 12 }} placeholder="Código"
+                                  value={l.codigo_txt !== undefined ? l.codigo_txt : ''}
+                                  onChange={e => setDetLinea(i, 'codigo_txt', e.target.value)}
+                                  onBlur={() => onDetCodigo(i, l.codigo_txt)}
+                                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }} />
+                                <select className="input" style={{ minWidth: 180, flex: 1, fontSize: 12 }} value={l.referencia_id || ''} onChange={e => onDetRefChange(i, e.target.value)}>
+                                  <option value="">— Selecciona —</option>
+                                  {referencias.map(r => <option key={r.id} value={r.id}>{r.codigo} — {r.nombre}</option>)}
+                                </select>
+                              </div>
                             )}
                           </td>
                           <td style={{ padding: '6px 6px', textAlign: 'right' }}>
@@ -810,7 +851,7 @@ ${pedido.observaciones ? `
                           </td>
                           <td style={{ padding: '6px 6px', textAlign: 'right', fontSize: 12, color: 'var(--accent)', fontWeight: 500 }}>{com.toFixed(2)} €</td>
                           <td style={{ padding: '6px 4px', textAlign: 'center' }}>
-                            <button className="btn btn-danger btn-sm" onClick={() => quitarDetLinea(i)}>✕</button>
+                            {!vacia && <button className="btn btn-danger btn-sm" onClick={() => quitarDetLinea(i)}>✕</button>}
                           </td>
                         </tr>
                       );
@@ -856,10 +897,10 @@ ${pedido.observaciones ? `
               <button className="btn btn-primary" onClick={guardarDetalle} disabled={saving}>
                 {saving ? 'Guardando…' : '💾 Guardar cambios'}
               </button>
-              <button className="btn btn-secondary" onClick={() => imprimirPedido(pedidoSel, detLineas, descPct, ivaPct)}>
+              <button className="btn btn-secondary" onClick={() => imprimirPedido(pedidoSel, lineasDet, descPct, ivaPct)}>
                 🖨️ Imprimir
               </button>
-              <button className="btn btn-secondary" onClick={() => abrirVistaPrevia(pedidoSel, detLineas, descPct, ivaPct)}>
+              <button className="btn btn-secondary" onClick={() => abrirVistaPrevia(pedidoSel, lineasDet, descPct, ivaPct)}>
                 📧 Vista previa del email
               </button>
               <button className="btn btn-secondary" onClick={() => setModal(false)}>Cerrar</button>

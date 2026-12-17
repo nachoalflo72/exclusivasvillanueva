@@ -55,6 +55,16 @@ export default function Referencias() {
   const cerrar = () => setModal(false);
   const setF   = (k, v) => setForm(f => ({ ...f, [k]: v }));
 
+  // Al elegir la bodega de una referencia NUEVA, toma su % de comisión por defecto
+  const onBodegaChange = (id) => {
+    setF('bodega_entidad_id', id);
+    if (form.id) return; // al editar no se toca la comisión ya guardada
+    const b = bodegas.find(x => String(x.id) === String(id));
+    if (b && b.comision_defecto !== null && b.comision_defecto !== undefined) {
+      setF('comision', b.comision_defecto);
+    }
+  };
+
   const guardar = async () => {
     if (!form.codigo || !form.nombre || !form.bodega_entidad_id)
       return toast('Código, nombre y bodega son obligatorios', 'error');
@@ -77,7 +87,12 @@ export default function Referencias() {
     finally     { setSaving(false); }
   };
 
-const eliminar = async (r) => { if (confirm('¿Eliminar esta referencia y todas sus tarifas? No se puede deshacer.') === false) return; try { await api.delete('/referencias/' + r.id + '/eliminar'); toast('Eliminada', 'success'); cargar(); } catch (e) { toast(e.message, 'error'); } };
+  const eliminar = async (r) => {
+    if (confirm('¿Eliminar esta referencia y todas sus tarifas? No se puede deshacer.') === false) return;
+    try { await api.delete('/referencias/' + r.id + '/eliminar'); toast('Eliminada', 'success'); cargar(); }
+    catch (e) { toast(e.message, 'error'); }
+  };
+
   const desactivar = async (id) => {
     if (!confirm('¿Desactivar?')) return;
     try { await api.delete(`/referencias/${id}`); toast('Desactivada', 'success'); cargar(); }
@@ -137,7 +152,7 @@ const eliminar = async (r) => { if (confirm('¿Eliminar esta referencia y todas 
       </div>
 
       {loading ? <Spinner /> : lista.length === 0 ? <EmptyState mensaje="Sin referencias" /> : (
-        <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden' }}>
+        <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
               <tr style={{ background: 'var(--surface-raised)', borderBottom: '1px solid var(--border)' }}>
@@ -150,7 +165,7 @@ const eliminar = async (r) => { if (confirm('¿Eliminar esta referencia y todas 
               {lista.map((r, i) => (
                 <tr key={r.id} style={{ borderBottom: '1px solid var(--border)', background: i%2===0?'transparent':'var(--surface-raised)' }}>
                   <td style={{ padding: '10px 14px', fontFamily: 'monospace' }}>{r.codigo}</td>
-                  <td style={{ padding: '10px 14px', fontWeight: 500 }}>{r.nombre}</td>
+                  <td style={{ padding: '10px 14px', fontWeight: 500, whiteSpace: 'nowrap', minWidth: 320 }}>{r.nombre}</td>
                   <td style={{ padding: '10px 14px' }}>{r.bodega_nombre}</td>
                   <td style={{ padding: '10px 14px' }}><Money value={r.precio_compra} /></td>
                   <td style={{ padding: '10px 14px' }}><Money value={r.precio_venta} /></td>
@@ -163,7 +178,7 @@ const eliminar = async (r) => { if (confirm('¿Eliminar esta referencia y todas 
                       💰 Tarifas
                     </button>
                     <button className="btn btn-danger btn-sm" onClick={() => desactivar(r.id)}>Desactivar</button>
-                    <button className="btn btn-sm" style={{ background: '#7f1d1d', color: '#fff', border: 'none', marginLeft: 6 }} onClick={() => eliminar(r)}>Eliminar</button>
+                    <button className="btn btn-sm" style={{ background: '#7f1d1d', color: '#fff', border: 'none' }} onClick={() => eliminar(r)}>Eliminar</button>
                   </td>
                 </tr>
               ))}
@@ -187,7 +202,7 @@ const eliminar = async (r) => { if (confirm('¿Eliminar esta referencia y todas 
             <div className="form-group" style={{ gridColumn: 'span 2' }}>
               <label>Bodega *</label>
               <select className="input" value={form.bodega_entidad_id || ''}
-                onChange={e => setF('bodega_entidad_id', e.target.value)}>
+                onChange={e => onBodegaChange(e.target.value)}>
                 <option value="">— Selecciona bodega —</option>
                 {bodegas.map(b => <option key={b.id} value={b.id}>{b.nombre_comercial}</option>)}
               </select>
