@@ -45,14 +45,14 @@ router.get('/:id', async (req, res) => {
 
 router.post('/', async (req, res) => {
   const { codigo, nombre, bodega_entidad_id, precio_compra, precio_venta, botellas_por_caja,
-          comision, promo_activa, promo_cajas_compra, promo_cajas_regalo, observaciones } = req.body;
+          comision, descuento, promo_activa, promo_cajas_compra, promo_cajas_regalo, observaciones } = req.body;
   try {
     const { rows } = await db.query(
       `INSERT INTO referencias (codigo,nombre,bodega_entidad_id,precio_compra,precio_venta,botellas_por_caja,
-        comision,promo_activa,promo_cajas_compra,promo_cajas_regalo,observaciones)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+        comision,promo_activa,promo_cajas_compra,promo_cajas_regalo,observaciones,descuento)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
       [codigo,nombre,bodega_entidad_id,precio_compra||0,precio_venta||0,botellas_por_caja||6,
-       comision||0,promo_activa||false,promo_cajas_compra,promo_cajas_regalo,observaciones]
+       comision||0,promo_activa||false,promo_cajas_compra,promo_cajas_regalo,observaciones,descuento||0]
     );
     res.status(201).json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -60,14 +60,14 @@ router.post('/', async (req, res) => {
 
 router.put('/:id', async (req, res) => {
   const { codigo, nombre, bodega_entidad_id, precio_compra, precio_venta, botellas_por_caja,
-          comision, promo_activa, promo_cajas_compra, promo_cajas_regalo, activa, observaciones } = req.body;
+          comision, descuento, promo_activa, promo_cajas_compra, promo_cajas_regalo, activa, observaciones } = req.body;
   try {
     const { rows } = await db.query(
       `UPDATE referencias SET codigo=$1,nombre=$2,bodega_entidad_id=$3,precio_compra=$4,precio_venta=$5,
         botellas_por_caja=$6,comision=$7,promo_activa=$8,promo_cajas_compra=$9,promo_cajas_regalo=$10,
-        activa=$11,observaciones=$12 WHERE id=$13 RETURNING *`,
+        activa=$11,observaciones=$12,descuento=$13 WHERE id=$14 RETURNING *`,
       [codigo,nombre,bodega_entidad_id,precio_compra||0,precio_venta||0,botellas_por_caja||6,
-       comision||0,promo_activa||false,promo_cajas_compra,promo_cajas_regalo,activa,observaciones,req.params.id]
+       comision||0,promo_activa||false,promo_cajas_compra,promo_cajas_regalo,activa,observaciones,descuento||0,req.params.id]
     );
     if (!rows.length) return res.status(404).json({ error: 'No encontrada' });
     res.json(rows[0]);
