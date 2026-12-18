@@ -13,7 +13,7 @@ const Campo = ({ label, k, type = 'text', span = 1, form, setF }) => (
 const EMPTY = {
   codigo: '', nombre: '', bodega_entidad_id: '',
   precio_compra: '', precio_venta: '', botellas_por_caja: 6,
-  comision: '', promo_activa: false,
+  comision: '', descuento: '', promo_activa: false,
   promo_cajas_compra: '', promo_cajas_regalo: '', observaciones: '', activa: true
 };
 
@@ -75,6 +75,7 @@ export default function Referencias() {
       precio_venta:       parseFloat(form.precio_venta)       || 0,
       botellas_por_caja:  parseInt(form.botellas_por_caja)    || 6,
       comision:           parseFloat(form.comision)           || 0,
+      descuento:          parseFloat(form.descuento)          || 0,
       promo_cajas_compra: parseInt(form.promo_cajas_compra)   || null,
       promo_cajas_regalo: parseInt(form.promo_cajas_regalo)   || null,
     };
@@ -211,6 +212,7 @@ export default function Referencias() {
             <Campo label="Precio venta (€/bot)"  k="precio_venta"     type="number" form={form} setF={setF} />
             <Campo label="Botellas por caja"      k="botellas_por_caja" type="number" form={form} setF={setF} />
             <Campo label="% Comisión"             k="comision"         type="number" form={form} setF={setF} />
+            <Campo label="% Descuento"            k="descuento"        type="number" form={form} setF={setF} />
             <div className="form-group" style={{ gridColumn: 'span 2' }}>
               <label>Observaciones</label>
               <textarea className="input" rows={2} value={form.observaciones || ''}
