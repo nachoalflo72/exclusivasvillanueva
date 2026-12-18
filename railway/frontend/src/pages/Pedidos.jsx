@@ -40,13 +40,16 @@ const blankLinea = () => ({
 // Datos de una línea al elegir referencia:
 //   €/botella  = precio de COMPRA de la referencia
 //   % comisión = % comisión de la referencia
-const refToLinea = (ref) => ({
+const refToLinea = (ref, bodegas = []) => ({
   referencia_id:     ref.id,
   ref_codigo:        ref.codigo,
   ref_nombre:        ref.nombre,
   botellas_por_caja: ref.botellas_por_caja,
   precio_botella:    ref.precio_compra,
-  comision_pct:      ref.comision,
+  comision_pct:      (parseFloat(ref.comision) > 0)
+                       ? ref.comision
+                       : (bodegas.find(b => String(b.id) === String(ref.bodega_entidad_id))?.comision_defecto ?? 0),
+  descuento_linea_pct: (parseFloat(ref.descuento) > 0) ? ref.descuento : undefined,
   codigo_txt:        undefined,
 });
 
@@ -143,7 +146,7 @@ export default function Pedidos() {
   const onRefChange = (i, ref_id) => {
     const ref = referencias.find(r => String(r.id) === String(ref_id));
     if (!ref) return;
-    setLineas(l => asegurarBlanco(l.map((x, idx) => idx === i ? { ...x, ...refToLinea(ref) } : x)));
+    setLineas(l => asegurarBlanco(l.map((x, idx) => idx === i ? { ...x, ...refToLinea(ref, bodegas) } : x)));
   };
 
   // Elegir la referencia escribiendo directamente su código
@@ -184,6 +187,18 @@ export default function Pedidos() {
       toast('Estado actualizado', 'success');
       cargar();
       if (pedidoSel) { const { data } = await api.get(`/pedidos/${id}`); setPedidoSel(data); }
+    } catch (e) { toast(e.message, 'error'); }
+  };
+
+  const eliminarPedido = async (p) => {
+    const aviso = p.estado === 'facturado' ? ' Está FACTURADO.' : '';
+    if (window.confirm('¿Eliminar el pedido ' + p.numero + '?' + aviso + ' Esta acción no se puede deshacer.') === false) return;
+    try {
+      await api.delete('/pedidos/' + p.id);
+      toast('Pedido eliminado', 'success');
+      setModal(false);
+      setPedidoSel(null);
+      cargar();
     } catch (e) { toast(e.message, 'error'); }
   };
 
@@ -507,6 +522,8 @@ ${pedido.observaciones ? `
                   <col style={{ width: 110 }} />
                   <col style={{ width: 90 }} />
                   <col style={{ width: 80 }} />
+                  <col style={{ width: 95 }} />
+                  <col style={{ width: 80 }} />
                   <col style={{ width: 90 }} />
                   <col style={{ width: 40 }} />
                 </colgroup>
@@ -518,6 +535,8 @@ ${pedido.observaciones ? `
                       { h: 'Bot/caja', align: 'right' },
                       { h: '€/bot', align: 'right' },
                       { h: 'Base', align: 'right' },
+                      { h: 'Dto. %', align: 'right' },
+                      { h: 'Base c/dto', align: 'right' },
                       { h: '% Com.', align: 'right' },
                       { h: 'Imp. Com.', align: 'right' },
                       { h: '', align: 'center' },
@@ -528,8 +547,9 @@ ${pedido.observaciones ? `
                 </thead>
                 <tbody>
                   {lineas.map((l, i) => {
-                    const base = baseLinea(l);
-                    const com  = comisionLinea(l, form.descuento_pct);
+                    const base  = baseLinea(l);
+                    const baseD = baseDescLinea(l, form.descuento_pct);
+                    const com   = comisionLinea(l, form.descuento_pct);
                     const vacia = !l.referencia_id;
                     return (
                       <tr key={i} style={{ borderBottom: '1px solid var(--border)', background: vacia ? 'var(--surface-raised)' : 'transparent' }}>
@@ -557,6 +577,12 @@ ${pedido.observaciones ? `
                         </td>
                         <td style={td({ textAlign: 'right', fontWeight: 500 })}>
                           {base.toFixed(2)} €
+                        </td>
+                        <td style={td({ textAlign: 'right' })}>
+                          <input type="number" className="input" style={{ width: '100%', textAlign: 'right' }} placeholder={(parseFloat(form.descuento_pct) || 0) > 0 ? form.descuento_pct : '0'} value={l.descuento_linea_pct ?? ''} onChange={e => setLinea(i,'descuento_linea_pct', e.target.value === '' ? undefined : e.target.value)} />
+                        </td>
+                        <td style={td({ textAlign: 'right', fontWeight: 500, color: baseD < base ? '#e53' : 'inherit' })}>
+                          {baseD.toFixed(2)} €
                         </td>
                         <td style={td({ textAlign: 'right' })}>
                           <input type="number" className="input" style={{ width: '100%', textAlign: 'right' }} value={l.comision_pct} onChange={e => setLinea(i,'comision_pct',e.target.value)} />
@@ -722,7 +748,7 @@ ${pedido.observaciones ? `
         const onDetRefChange = (i, ref_id) => {
           const ref = referencias.find(r => String(r.id) === String(ref_id));
           if (!ref) return;
-          setDetLineas(l => asegurarBlanco(l.map((x, idx) => idx === i ? { ...x, ...refToLinea(ref) } : x)));
+          setDetLineas(l => asegurarBlanco(l.map((x, idx) => idx === i ? { ...x, ...refToLinea(ref, bodegas) } : x)));
         };
 
         const onDetCodigo = (i, txt) => {
@@ -903,6 +929,7 @@ ${pedido.observaciones ? `
               <button className="btn btn-secondary" onClick={() => abrirVistaPrevia(pedidoSel, lineasDet, descPct, ivaPct)}>
                 📧 Vista previa del email
               </button>
+              <button className="btn btn-danger" onClick={() => eliminarPedido(pedidoSel)}>🗑️ Eliminar</button>
               <button className="btn btn-secondary" onClick={() => setModal(false)}>Cerrar</button>
             </div>
           </Modal>
